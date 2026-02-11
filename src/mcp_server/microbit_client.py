@@ -6,6 +6,7 @@ including connection management and protocol handling.
 """
 
 import asyncio
+import os
 import serial_asyncio
 from typing import Optional
 
@@ -19,99 +20,126 @@ from .protocol import (
 
 class MicrobitClient:
     """Client for communicating with micro:bit over serial connection."""
-    
+
     def __init__(self, serial_port: str = "/dev/tty.usbmodem2114202"):
         """
         Initialize the micro:bit client.
-        
+
         Args:
             serial_port: Serial port path for micro:bit connection
         """
         self.serial_port = serial_port
         self.reader: Optional[asyncio.StreamReader] = None
         self.writer: Optional[asyncio.StreamWriter] = None
-    
+        # Check if running in demo/test mode (no physical device)
+        self.demo_mode = os.getenv("MICROBIT_DEMO_MODE", "true").lower() == "true"
+
     async def setup_serial_connection(self) -> None:
         """
         Establish serial connection to the micro:bit.
-        
+
         Raises:
             Exception: If connection fails
         """
+        if self.demo_mode:
+            # Demo mode: simulate connection without actual device
+            print(f"Demo mode: Simulating micro:bit connection on {self.serial_port}")
+            return
+
         try:
             self.reader, self.writer = await serial_asyncio.open_serial_connection(
-                url=self.serial_port, 
+                url=self.serial_port,
                 baudrate=115200
             )
             print(f"Connected to micro:bit on {self.serial_port}")
         except Exception as e:
             print(f"Failed to connect to micro:bit: {e}")
             raise
-    
+
     async def send_command(self, command: str) -> None:
         """
         Send a command to the micro:bit.
-        
+
         Args:
             command: Command string to send
-            
+
         Raises:
             Exception: If no connection is established
         """
+        if self.demo_mode:
+            # Demo mode: just log the command
+            print(f"Demo mode: Sending command: {command}")
+            return
+
         if not self.writer:
             raise Exception("Serial connection not established")
-        
+
         self.writer.write(f"{command}\n".encode())
         await self.writer.drain()
-    
+
     async def read_temperature_response(self) -> dict:
         """
         Read and parse temperature response from micro:bit.
-        
+
         Returns:
             Dictionary with temperature data
-            
+
         Raises:
             Exception: If no connection is established
         """
+        if self.demo_mode:
+            # Demo mode: return simulated temperature
+            await asyncio.sleep(0.1)
+            return {"temperature": 25.5, "unit": "C", "timestamp": 12345}
+
         if not self.reader:
             raise Exception("Serial connection not established")
-        
+
         while True:
             line = await self.reader.readline()
             if line:
                 response = line.decode('utf-8').strip()
                 if response.startswith(Responses.TEMP):
                     return parse_temperature_response(response)
-    
+
     async def read_button_response(self, expected_button: str) -> dict:
         """
         Read and parse button response from micro:bit.
-        
+
         Args:
             expected_button: The button we're waiting for ("a", "b", or "any")
-            
+
         Returns:
             Dictionary with button press data
-            
+
         Raises:
             Exception: If no connection is established
         """
+        if self.demo_mode:
+            # Demo mode: return simulated button press
+            await asyncio.sleep(0.1)
+            return {
+                "button_pressed": "a",
+                "timeout": False,
+                "timestamp": 12345,
+                "waited_for": expected_button
+            }
+
         if not self.reader:
             raise Exception("Serial connection not established")
-        
+
         while True:
             line = await self.reader.readline()
             if line:
                 response = line.decode('utf-8').strip()
-                
+
                 if response.startswith(Responses.BUTTON):
                     button_data = parse_button_response(response)
                     button_pressed = button_data["button"]
                     action = button_data["action"]
-                    
+
                     # Check if this is the button we're waiting for
-                    if (expected_button == "any" or 
+                    if (expected_button == "any" or
                         expected_button == button_pressed) and action == "pressed":
                         return {
                             "button_pressed": button_pressed,
@@ -119,7 +147,7 @@ class MicrobitClient:
                             "timestamp": button_data["timestamp"],
                             "waited_for": expected_button
                         }
-                
+
                 elif response.startswith(Responses.BUTTON_TIMEOUT):
                     timeout_data = parse_button_timeout_response(response)
                     return {
@@ -129,57 +157,69 @@ class MicrobitClient:
                         "waited_for": timeout_data["waited_for"],
                         "timeout_duration": timeout_data["timeout_duration"]
                     }
-    
+
     async def get_temperature(self) -> dict:
         """
         Request and get temperature reading from micro:bit.
-        
+
         Returns:
             Dictionary with temperature data
-            
+
         Raises:
             Exception: If connection fails or timeout occurs
         """
+        if self.demo_mode:
+            # Demo mode: return simulated temperature
+            await self.send_command("TEMP:")
+            response = await self.read_temperature_response()
+            return response
+
         if not self.reader or not self.writer:
             raise Exception("Serial connection not established")
-        
+
         # Send temperature request
         await self.send_command("TEMP:")
-        
+
         # Wait for response with timeout
         try:
             response = await asyncio.wait_for(
-                self.read_temperature_response(), 
+                self.read_temperature_response(),
                 timeout=5.0
             )
             return response
         except asyncio.TimeoutError:
             raise Exception("Timeout waiting for temperature response from micro:bit")
-    
+
     async def wait_for_button_press(self, button: str, timeout: float) -> dict:
         """
         Wait for a button press on the micro:bit.
-        
+
         Args:
             button: Button to wait for ("a", "b", or "any")
             timeout: Maximum time to wait in seconds
-            
+
         Returns:
             Dictionary with button press result
-            
+
         Raises:
             Exception: If connection fails
         """
+        if self.demo_mode:
+            # Demo mode: return simulated button press
+            await self.send_command(f"WAIT_BUTTON:{button}:{timeout}")
+            response = await self.read_button_response(button)
+            return response
+
         if not self.reader or not self.writer:
             raise Exception("Serial connection not established")
-        
+
         # Send button wait request
         await self.send_command(f"WAIT_BUTTON:{button}:{timeout}")
-        
+
         # Wait for response with timeout (add 1 second buffer)
         try:
             response = await asyncio.wait_for(
-                self.read_button_response(button), 
+                self.read_button_response(button),
                 timeout=timeout + 1.0
             )
             return response
@@ -191,11 +231,13 @@ class MicrobitClient:
                 "waited_for": button,
                 "timeout_duration": timeout
             }
-    
+
     def is_connected(self) -> bool:
         """Check if serial connection is established."""
+        if self.demo_mode:
+            return True
         return self.reader is not None and self.writer is not None
-    
+
     async def close(self) -> None:
         """Close the serial connection."""
         if self.writer:

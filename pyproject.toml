@@ -3,11 +3,11 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "microbit-mcp"
+name = "iflow-mcp_simonguest-microbit-mcp"
 version = "0.1.0"
 description = "MCP Server for the micro:bit"
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.11"
 dependencies = [
     "gradio>=5.43.1",
     "mcp[cli]>=1.12.0",
@@ -16,11 +16,10 @@ dependencies = [
 ]
 
 [project.scripts]
-microbit-mcp = "mcp_server.server:cli_main"
+iflow-mcp_simonguest-microbit-mcp = "mcp_server.server:cli_main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mcp_server"]
 
 [tool.ruff]
 exclude = ["src/microbit/main.py"]
-
